@@ -14,7 +14,7 @@
 | 路径 | 内容 |
 | --- | --- |
 | `src/Rapoo.App` | WinUI 界面与视图模型 |
-| `src/Rapoo.Core` | 配置模型、协议编码与解析、有限容量日志 |
+| `src/Rapoo.Core` | 配置模型与协议编码、解析 |
 | `src/Rapoo.Hid` | Windows HID 通信 |
 | `tests/Rapoo.Core.Checks` | 无额外测试框架依赖的检查程序 |
 | `packaging` | Inno Setup 脚本与运行依赖安装辅助脚本 |
@@ -42,7 +42,7 @@ dotnet build .\src\Rapoo.App\Rapoo.App.csproj -c Debug -p:Platform=x64 -p:BuildI
 
 ## 运行检查
 
-离线检查覆盖日志容量、去重与并发访问，电量与 DPI 解析，七种回报率、HID 报告前缀、完整配置和无效应答处理。无需连接鼠标：
+离线检查覆盖电量与 DPI 解析，七种回报率、HID 报告前缀、完整配置和无效应答处理。无需连接鼠标：
 
 ```powershell
 dotnet build .\tests\Rapoo.Core.Checks\Rapoo.Core.Checks.csproj -p:BuildInParallel=false -m:1
@@ -116,7 +116,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\Install-Prerequi
 
 安装失败时查看 `%LOCALAPPDATA%\RapooControl\installer-prerequisites.log`。安装器允许在处理网络连接或管理员授权问题后重试。
 
-## 配置读取与日志行为
+## 配置读取行为
 
 连接时从设备读取 DPI、启用数量和回报率；读取失败时保持未读取状态并禁用编辑，重新连接可重试。应用 DPI 后重新读取完整配置，应用回报率后只读回报率确认。界面以设备读回值为准，不从本地 `settings.json` 恢复 DPI 或回报率，也不保存这两类配置。
 
@@ -124,7 +124,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\Install-Prerequi
 
 “当前回报率”是设备配置读回值，不是下拉框待应用的选项或鼠标移动输入的实测频率。读取失败时显示 `—`，断线后清空。其他软件修改设备后，需要重新连接才能读取新配置。
 
-通信日志只在内存中保留最近 128 条不同内容，相同方向与报文只保留最新一条；面板收起时不生成显示文本。旧版 `communication.log` 不再追加。去重后的日志用于诊断，无法还原完整抓包时序。
+程序不记录通信日志，也不写入磁盘：报文级排查请用 USBPcap 抓包，并与 [wireshark/](../wireshark/) 中的原始记录对照。
 
 七种回报率协议代码已内置，无需创建本地扩展配置。协议代码见 [PROTOCOL.md](PROTOCOL.md)。
 

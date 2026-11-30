@@ -18,7 +18,7 @@ public sealed partial class MainWindow : Window
         AppWindow.TitleBar.PreferredTheme = TitleBarTheme.Light;
         model = new MainViewModel(DispatcherQueue);
         Root.DataContext = model;
-        AppWindow.Resize(new SizeInt32(1180, 980));
+        AppWindow.Resize(new SizeInt32(980, 920));
         Root.Loaded += async (_, _) =>
         {
             if (initialized) return;
@@ -31,7 +31,6 @@ public sealed partial class MainWindow : Window
     private async void ApplyDpi_Click(object sender, RoutedEventArgs e) => await model.ApplyDpiAsync();
     private async void ApplyRate_Click(object sender, RoutedEventArgs e) => await model.ApplyRateAsync();
     private async void ApplySensors_Click(object sender, RoutedEventArgs e) => await model.ApplySensorsAsync();
-    private void ClearLog_Click(object sender, RoutedEventArgs e) => model.ClearLog();
     private async void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
         try

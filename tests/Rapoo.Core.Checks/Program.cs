@@ -4,13 +4,9 @@ using Rapoo.Hid;
 if (args.Contains("--device"))
 {
     await using var mouse = new RapooMouseService();
-    mouse.Log += line =>
-    {
-        if (line.StartsWith("TX ") || line.StartsWith("RX ") || line.Contains("回报率")) Console.WriteLine(line);
-    };
     await mouse.ConnectAsync();
     var configuration = await mouse.ReadDeviceConfigurationAsync();
-    if (configuration is null) throw new InvalidOperationException("Device configuration read failed; see diagnostic response above.");
+    if (configuration is null) throw new InvalidOperationException("Device configuration read failed; wake the mouse and retry.");
     Console.WriteLine($"Device configured polling rate: {configuration.PollingRate} Hz (queried once; no settings written).");
     Console.WriteLine("Device DPI stages: " + string.Join(", ", configuration.Stages.Select(s => $"{s.Dpi}:{s.Enabled}")));
     Console.WriteLine("Device Y DPI stages: " + string.Join(", ", configuration.Stages.Select(s => s.EffectiveYDpi)));
@@ -36,38 +32,6 @@ static void Check(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
 }
-
-var time = new DateTimeOffset(2026, 10, 20, 12, 0, 0, TimeSpan.Zero);
-var log = new RecentCommunicationLog(3);
-for (var i = 0; i < 100_000; i++) log.Add("BAT BBB071AA050123", time.AddMilliseconds(i));
-var lines = log.Format().Split(Environment.NewLine);
-Check(lines.Length == 1, "Identical reports must occupy one entry.");
-Check(lines[0].StartsWith($"[{time.AddMilliseconds(99_999).LocalDateTime:HH:mm:ss.fff}]"),
-    "Duplicate reports must retain the newest timestamp.");
-
-log.Add("RX A", time);
-log.Add("TX A", time);
-log.Add("RX A", time.AddSeconds(1));
-log.Add("BAT changed", time.AddSeconds(2));
-lines = log.Format().Split(Environment.NewLine);
-Check(lines.Length == 3, "Distinct messages must respect the capacity limit.");
-Check(!log.Format().Contains("BBB071"), "The least recently seen entry must be evicted.");
-Check(lines[0].EndsWith("TX A") && lines[1].EndsWith("RX A"),
-    "Directions must remain distinct and a repeated message must move to the newest position.");
-
-log.Clear();
-Check(log.Format() == "", "Clearing must remove all cached records.");
-log.Add(new string('x', 100_000), time);
-Check(log.Format().Length < 2100, "Oversized diagnostics must not bypass the memory limit.");
-
-var concurrent = new RecentCommunicationLog();
-Parallel.For(0, 20_000, i =>
-{
-    concurrent.Add($"RX {i % 256}", time.AddMilliseconds(i));
-    if (i % 100 == 0) _ = concurrent.Format();
-});
-Check(concurrent.Format().Split(Environment.NewLine).Length == 128,
-    "Concurrent producers and readers must preserve the capacity limit.");
 
 Check(RapooProtocol.TryParseBattery(Convert.FromHexString("BBB071AA050123"), out var reading) &&
     reading!.Percent == 35 && reading.CurrentDpi == 1450,
@@ -111,7 +75,7 @@ fullResponse[26] = 7;
 Check(!RapooProtocol.TryParseDeviceConfigurationResponse(fullResponse, out _), "Invalid enabled counts must be rejected.");
 Check(!RapooProtocol.TryParseDeviceConfigurationResponse(fullResponse.AsSpan(0, 8), out _),
     "A short rate response must not be accepted as a complete DPI configuration.");
-Console.WriteLine("PASS: bounded logs, concurrency, telemetry parsing, all seven polling rates, HID framing and invalid responses.");
+Console.WriteLine("PASS: telemetry parsing, all seven polling rates, HID framing and invalid responses.");
 
 Check(RapooProtocol.TryDecodeSensors(Convert.FromHexString("02000100"), Convert.FromHexString("02020503"),
     Convert.FromHexString("00000100"), out var originalSensors), "Captured sensor blocks must decode.");

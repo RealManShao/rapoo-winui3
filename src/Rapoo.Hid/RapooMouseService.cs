@@ -19,7 +19,6 @@ public sealed partial class RapooMouseService : IAsyncDisposable
     private BatteryReading? latestBatteryReading;
     public BatteryReading? LatestBatteryReading => Volatile.Read(ref latestBatteryReading);
     public bool IsConnected => control is { IsInvalid: false, IsClosed: false };
-    public event Action<string>? Log;
     public event Action<BatteryReading>? BatteryChanged;
     public event Action? ConnectionLost;
 
@@ -31,9 +30,10 @@ public sealed partial class RapooMouseService : IAsyncDisposable
             ObjectDisposedException.ThrowIf(disposed, this);
             await DisconnectCoreAsync();
             var devices = await Task.Run(HidDeviceInfo.Enumerate, cancellationToken);
-            foreach (var device in devices) Log?.Invoke($"HID {device.Label} {device.Path}");
             var candidates = devices.Where(d => d.IsConfiguration).ToArray();
-            if (candidates.Length == 0) throw new IOException("未找到 VT1 Air Max 配置接口（VID 24AE / PID 1234，Output BA）。请连接 2.4 GHz 接收器。");
+            if (candidates.Length == 0) throw new IOException(devices.Count == 0
+                ? "未找到 VT1 Air Max 配置接口（VID 24AE / PID 1234，Output BA）。请连接 2.4 GHz 接收器。"
+                : $"找到 {devices.Count} 个匹配 VID/PID 的 HID 接口，但没有配置接口（Output BA）：{string.Join("；", devices.Select(d => d.Label))}。请确认接收器型号。");
             // Never broadcast settings to multiple receivers.
             if (candidates.Length > 1) throw new IOException("检测到多个配置接口，请只保留一个目标接收器后重新连接。");
             var target = candidates[0];
@@ -44,7 +44,7 @@ public sealed partial class RapooMouseService : IAsyncDisposable
             foreach (var device in devices.Where(d => d.IsTelemetry))
             {
                 var handle = CreateFile(device.Path, GenericRead, ShareReadWrite, IntPtr.Zero, OpenExisting, FileFlagOverlapped, IntPtr.Zero);
-                if (handle.IsInvalid) { handle.Dispose(); Log?.Invoke("无法打开电量输入接口，配置功能仍可使用。"); continue; }
+                if (handle.IsInvalid) { handle.Dispose(); continue; }
                 try
                 {
                     var stream = new FileStream(handle, FileAccess.Read, device.InputLength, true);
@@ -53,7 +53,6 @@ public sealed partial class RapooMouseService : IAsyncDisposable
                 }
                 catch { handle.Dispose(); throw; }
             }
-            Log?.Invoke(telemetryStreams.Count > 0 ? "接收器已连接，正在监听电量。" : "接收器已连接，未找到可读的 BB 电量接口。");
         }
         catch { await DisconnectCoreAsync(); throw; }
         finally { gate.Release(); }
@@ -67,28 +66,16 @@ public sealed partial class RapooMouseService : IAsyncDisposable
 
     public async Task<int?> ReadPollingRateAsync(CancellationToken token = default)
     {
-        var response = await ReadConfigurationResponseAsync(false, token);
-        return response is not null && RapooProtocol.TryParsePollingRateResponse(response, out var rate) ? rate : null;
-    }
-
-    public async Task<MouseConfiguration?> ReadDeviceConfigurationAsync(CancellationToken token = default)
-    {
-        return await ReadFullConfigurationAsync(token);
-    }
-
-    private async Task<byte[]?> ReadConfigurationResponseAsync(bool includeDpi, CancellationToken token)
-    {
         await gate.WaitAsync(token);
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (!IsConnected || controlInfo!.InputLength < (includeDpi ? 28 : 8) || !controlInfo.InputIds.Contains(0xBA))
+            if (!IsConnected || controlInfo!.InputLength < 8 || !controlInfo.InputIds.Contains(0xBA))
                 return null;
             return await Task.Run(async () =>
             {
-                var query = includeDpi ? RapooProtocol.CreateDeviceConfigurationQuery() : RapooProtocol.CreatePollingRateQuery();
+                var query = RapooProtocol.CreatePollingRateQuery();
                 if (!HidD_SetOutputReport(control!, query, query.Length)) throw NativeError("回报率读取请求失败");
-                Log?.Invoke($"TX {Convert.ToHexString(query)}");
                 var response = new byte[controlInfo.InputLength];
                 // A cold receiver can initially return ACK 02 00 instead of the data.
                 // Bound retries to this explicit transaction; never start a background poll.
@@ -98,21 +85,22 @@ public sealed partial class RapooMouseService : IAsyncDisposable
                     Array.Clear(response);
                     response[0] = RapooProtocol.ConfigurationReportId;
                     if (!HidD_GetInputReport(control!, response, response.Length)) throw NativeError("回报率读取应答失败");
-                    Log?.Invoke($"RX {Convert.ToHexString(response)}");
-                    if (includeDpi ? RapooProtocol.TryParseDeviceConfigurationResponse(response, out _) :
-                        RapooProtocol.TryParsePollingRateResponse(response, out _)) return response;
+                    if (RapooProtocol.TryParsePollingRateResponse(response, out var rate)) return (int?)rate;
                 }
-                Log?.Invoke("配置应答格式未识别，当前值保持未知。");
-                return null;
+                return (int?)null;
             }, token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not ObjectDisposedException)
         {
             // Optional status read failures must not discard a working configuration connection.
-            Log?.Invoke($"回报率读取失败：{ex.Message}");
             return null;
         }
         finally { gate.Release(); }
+    }
+
+    public async Task<MouseConfiguration?> ReadDeviceConfigurationAsync(CancellationToken token = default)
+    {
+        return await ReadFullConfigurationAsync(token);
     }
 
     private async Task SendTransactionAsync(IReadOnlyList<byte[]> reports, CancellationToken token)
@@ -131,28 +119,25 @@ public sealed partial class RapooMouseService : IAsyncDisposable
                     token.ThrowIfCancellationRequested();
                     if (!HidD_SetOutputReport(control!, report, report.Length)) throw NativeError("HID Output Report 写入失败");
                     written++;
-                    Log?.Invoke($"TX {Convert.ToHexString(report)}");
-                    // Captured driver queries Input BA twice, at roughly 50 ms intervals.
+                    // Captured driver queries Input BA twice, at roughly 50 ms intervals. The responses are not
+                    // parsed, but the reads drain the receiver's response queue and keep the write spacing.
                     for (var attempt = 0; attempt < 2; attempt++)
                     {
                         await Task.Delay(50, token);
                         if (controlInfo!.InputLength < RapooProtocol.ReportLength || !controlInfo.InputIds.Contains(0xBA)) continue;
                         var response = new byte[controlInfo.InputLength];
                         response[0] = 0xBA;
-                        if (HidD_GetInputReport(control!, response, response.Length))
-                            Log?.Invoke($"RX {Convert.ToHexString(response)}");
-                        else Log?.Invoke($"BA 输入应答不可用，Win32={Marshal.GetLastWin32Error()}；继续抓包中的写入序列。");
+                        HidD_GetInputReport(control!, response, response.Length);
                     }
                 }
             }, token);
-            Log?.Invoke("整组配置报文已发送。");
         }
         catch (Exception ex)
         {
-            Log?.Invoke($"配置中断（已发送 {written}/{reports.Count} 条）：{ex.Message}。设备可能已接收部分设置，请重新连接后完整应用。");
             await DisconnectCoreAsync();
             ConnectionLost?.Invoke();
-            throw;
+            if (ex is OperationCanceledException) throw;
+            throw new IOException($"配置中断（已发送 {written}/{reports.Count} 条）：{ex.Message}。设备可能已接收部分设置，请重新连接后完整应用。", ex);
         }
         finally { gate.Release(); }
     }
@@ -160,41 +145,22 @@ public sealed partial class RapooMouseService : IAsyncDisposable
     private async Task ReadTelemetryAsync(FileStream stream, int reportLength, CancellationToken token)
     {
         var buffer = new byte[reportLength];
-        var previousReport = new byte[reportLength];
-        var previousCount = 0;
-        string? reportLog = null;
         try
         {
             while (!token.IsCancellationRequested)
             {
                 var count = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
                 if (count == 0) throw new IOException("电量输入接口已断开。");
-                if (RapooProtocol.TryParseBattery(buffer.AsSpan(0, count), out var reading))
-                {
-                    var previous = Interlocked.Exchange(ref latestBatteryReading, reading);
-                    if (previousCount != count || !buffer.AsSpan(0, count).SequenceEqual(previousReport.AsSpan(0, count)))
-                    {
-                        buffer.AsSpan(0, count).CopyTo(previousReport);
-                        previousCount = count;
-                        reportLog = $"BAT {Convert.ToHexString(buffer.AsSpan(0, count))}";
-                    }
-                    Log?.Invoke(reportLog!);
-                    // Repeated reports only replace the cache/timestamp; no UI dispatch.
-                    if (previous is null || previous.Percent != reading!.Percent || previous.CurrentDpi != reading.CurrentDpi)
-                        BatteryChanged?.Invoke(reading!);
-                }
+                if (!RapooProtocol.TryParseBattery(buffer.AsSpan(0, count), out var reading)) continue;
+                var previous = Interlocked.Exchange(ref latestBatteryReading, reading);
+                // Repeated reports only replace the cache/timestamp; no UI dispatch.
+                if (previous is null || previous.Percent != reading!.Percent || previous.CurrentDpi != reading.CurrentDpi)
+                    BatteryChanged?.Invoke(reading!);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (ObjectDisposedException) when (token.IsCancellationRequested) { }
-        catch (Exception ex)
-        {
-            if (!token.IsCancellationRequested)
-            {
-                Log?.Invoke($"电量监听中断：{ex.Message}");
-                ConnectionLost?.Invoke();
-            }
-        }
+        catch (Exception) { if (!token.IsCancellationRequested) ConnectionLost?.Invoke(); }
     }
 
     private async Task DisconnectCoreAsync()

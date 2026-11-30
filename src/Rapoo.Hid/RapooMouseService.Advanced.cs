@@ -40,15 +40,14 @@ public sealed partial class RapooMouseService
     private void WriteCore(byte[] report)
     {
         if (!HidD_SetOutputReport(control!, report, report.Length)) throw NativeError("配置写入失败");
-        Log?.Invoke($"TX {Convert.ToHexString(report)}");
     }
 
+    // The response is returned for parsing; reads also drain the receiver queue between commands.
     private byte[] ReadCore()
     {
         var response = new byte[controlInfo!.InputLength];
         response[0] = 0xBA;
         if (!HidD_GetInputReport(control!, response, response.Length)) throw NativeError("配置读取失败");
-        Log?.Invoke($"RX {Convert.ToHexString(response)}");
         return response;
     }
 
@@ -82,7 +81,10 @@ public sealed partial class RapooMouseService
             }, token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not ObjectDisposedException)
-        { Log?.Invoke($"DPI 配置读取失败：{ex.Message}"); return null; }
+        {
+            // A failed optional read keeps the area unknown; defaults are never substituted.
+            return null;
+        }
     }
 
     private async Task<SensorConfiguration> ReadSensorsCoreAsync(CancellationToken token)
@@ -101,7 +103,10 @@ public sealed partial class RapooMouseService
     {
         try { return await WithDeviceAsync(() => ReadSensorsCoreAsync(token), token); }
         catch (Exception ex) when (ex is not OperationCanceledException and not ObjectDisposedException)
-        { Log?.Invoke($"参数读取失败：{ex.Message}"); return null; }
+        {
+            // Keep the parameter area disabled instead of falling back to defaults.
+            return null;
+        }
     }
 
     public Task<SensorConfiguration> SetSensorSettingsAsync(SensorSettings settings, CancellationToken token = default)

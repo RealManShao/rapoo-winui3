@@ -11,9 +11,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly DispatcherQueue dispatcher;
     private readonly RapooMouseService mouse = new();
     private readonly ConfigurationStore store = new();
-    private readonly RecentCommunicationLog logs = new();
-    private volatile bool isLogExpanded;
-    private int logRefreshPending, batteryRefreshPending;
+    private int batteryRefreshPending;
     private bool hasDeviceConfiguration, loadingDeviceConfiguration;
     private bool busy, connected;
     private volatile bool closing;
@@ -39,7 +37,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             DpiStatus = "有待应用的更改";
             Refresh();
         };
-        mouse.Log += AddLog;
         mouse.BatteryChanged += _ => QueueBatteryRefresh();
         mouse.ConnectionLost += () => dispatcher.TryEnqueue(() =>
         {
@@ -86,18 +83,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public string DpiDisplayStatus => hasDeviceConfiguration ? ValidationError ?? DpiStatus : DpiStatus;
     public string RateStatus { get => rateStatus; private set => Set(ref rateStatus, value); }
     public string Message { get => message; private set => Set(ref message, value); }
-    public InfoBarSeverity Severity { get => severity; private set => Set(ref severity, value); }
-    public string LogText => IsLogExpanded ? logs.Format() : "";
-    public bool IsLogExpanded
+    // Successful reads are already visible in each section status; only problems need a banner.
+    public bool IsNoticeVisible => severity is InfoBarSeverity.Warning or InfoBarSeverity.Error;
+    public InfoBarSeverity Severity
     {
-        get => isLogExpanded;
-        set
-        {
-            if (isLogExpanded == value) return;
-            isLogExpanded = value;
-            Notify();
-            Notify(nameof(LogText));
-        }
+        get => severity;
+        private set { if (Set(ref severity, value)) Notify(nameof(IsNoticeVisible)); }
     }
     public string SettingsDirectory => store.DirectoryPath;
 
@@ -124,7 +115,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (configuration is not null && (!sensorLoaded))
                 Show("已连接，部分设置读取失败；对应编辑区已禁用", InfoBarSeverity.Warning);
         }
-        catch (Exception ex) { if (!closing) { Show(ex.Message, InfoBarSeverity.Warning); AddLog(ex.ToString()); } }
+        catch (Exception ex) { if (!closing) Show(ex.Message, InfoBarSeverity.Warning); }
         finally { Busy = false; }
     }
 
@@ -246,7 +237,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         Notify(nameof(PollingRateDetail));
     }
 
-    public void ClearLog() { logs.Clear(); Notify(nameof(LogText)); }
     public void ReportError(string text) => Show(text, InfoBarSeverity.Error);
     private DpiStage[] Snapshot() => Stages.Select(s => s.Snapshot()).ToArray();
     private void Refresh()
@@ -259,17 +249,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     private void Show(string text, InfoBarSeverity level) { Message = text; Severity = level; }
-    private void AddLog(string text)
-    {
-        if (closing) return;
-        logs.Add(text, DateTimeOffset.Now);
-        if (!isLogExpanded || Interlocked.Exchange(ref logRefreshPending, 1) != 0) return;
-        if (!dispatcher.TryEnqueue(() =>
-        {
-            Interlocked.Exchange(ref logRefreshPending, 0);
-            if (!closing && isLogExpanded) Notify(nameof(LogText));
-        })) Interlocked.Exchange(ref logRefreshPending, 0);
-    }
 
     public async ValueTask DisposeAsync() { closing = true; await mouse.DisposeAsync(); }
 }

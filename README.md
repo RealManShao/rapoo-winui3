@@ -2,7 +2,7 @@
 
 为 **雷柏 VT1 Air Max** 提供简洁的 Windows 鼠标设置界面，使用 C# / WinUI 3 开发，通过 2.4 GHz USB 接收器读取和调整设备配置。
 
-这是一个非官方工具，目前适配的设备为 VT1 Air Max（界面显示为 `VT Gen1 (3950)`）。其他型号、有线及蓝牙模式尚未验证。
+这是一个非官方工具，目前适配的设备为 VT1 Air Max。其他型号、有线及蓝牙模式尚未验证。
 
 [下载安装](https://github.com/RealManShao/rapoo-winui3/releases) · [开始使用](#开始使用) · [开发与构建](docs/DEVELOPMENT.md) · [设备协议](docs/PROTOCOL.md)
 
@@ -14,23 +14,16 @@
 - **回报率**：支持 125、250、500、1000、2000、4000、8000 Hz，应用后读回设备配置确认。
 - **设备状态**：显示电量、当前 DPI 和设备配置的回报率，高亮匹配当前 DPI 的已启用档位。
 - **按需应用**：连接时读取鼠标已有配置，编辑后点击对应的“应用”按钮才写入设备。
-- **轻量运行**：不在后台定时轮询设备状态，不采集鼠标移动输入；通信日志仅在内存保留最近 128 条不同记录。
+- **轻量运行**：不在后台定时轮询设备状态，不采集鼠标移动输入，不写入任何通信日志或磁盘记录。
 
 ## TODO
-设备型号识别/motion sync/直线修正/高度/去抖动时间/自定义按键
+设备型号识别 / 自定义按键 / 其他型号与有线、蓝牙适配
 
 ## 程序截图
 
-连接设备后的实际界面，展示电量、当前 DPI 与 DPI 设置：
+连接设备后的实际界面，展示连接状态、电量、当前 DPI 与七档 DPI 设置：
 
-![Rapoo Control 性能设置界面](docs/images/performance.jpg)
-
-<details>
-<summary>查看回报率选项</summary>
-
-![Rapoo Control 的七档回报率选项](docs/images/polling-rates.jpg)
-
-</details>
+![Rapoo Control 主界面](docs/images/performance.jpg)
 
 ## 下载与安装
 
@@ -54,14 +47,13 @@
 
 电量和当前 DPI 来自鼠标最近一次主动上报。初次连接后显示 `—` 时，请先唤醒鼠标并等待上报。界面中的“当前回报率”是设备配置值，程序不测量鼠标输入的实际频率。
 
-
 ## 常见问题
 
 ### 找不到设备或配置读取失败
 
 确认正在使用已适配的 2.4 GHz 接收器，尝试重新插拔、唤醒鼠标，然后点击连接按钮重试。连接成功后按钮显示为“重新连接”。同时插入多个匹配接收器时，请先只保留一个。
 
-读取配置失败时，编辑区会保持禁用，避免用未知的配置覆盖设备。需要排查时，可展开窗口底部的“通信日志”，并在 [Issues](https://github.com/RealManShao/rapoo-winui3/issues) 中提供型号、连接方式、Windows 版本、问题描述及相关日志。
+读取配置失败时，编辑区会保持禁用，避免用未知的配置覆盖设备。需要在 [Issues](https://github.com/RealManShao/rapoo-winui3/issues) 中反馈时，请提供型号、连接方式、Windows 版本、问题描述和界面上的错误提示；如需报文级信息，可用 [USBPcap](https://desowin.org/usbpcap/) 抓包，仓库 [wireshark/](wireshark/) 中有原始记录可供对照。
 
 ### 为什么应用 DPI 后，档位编号发生了变化？
 
@@ -83,5 +75,6 @@
 
 - [开发与构建](docs/DEVELOPMENT.md)：开发环境、调试、检查程序、发布目录及安装包构建。
 - [设备协议](docs/PROTOCOL.md)：HID 报文、DPI / 回报率编码、设备状态解析和抓包依据。
+- [一代功能适配核对](docs/GEN1-COMPATIBILITY.md)：逐项抓包证据、编码差异与未开放功能的判断依据。
 - [原始抓包](wireshark/)：用于核对和复现协议的 USBPcap 数据。
 - [提交问题或功能建议](https://github.com/RealManShao/rapoo-winui3/issues)。
